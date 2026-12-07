@@ -1,7 +1,10 @@
 -- Pinball: a retro 90s pinball table for the round screen.
--- The whole table is one big circle. Tap and hold to flip BOTH
--- flippers together; tap with the ball in the plunger lane to
--- launch it. Three balls a game, best score kept in the store.
+-- The whole table is one big circle. HOLD to charge the plunger,
+-- release to launch; in play, tap and hold to flip BOTH flippers
+-- together. Chase the moving comet, drop the three drop targets
+-- to start FRENZY, and shake the gadget to nudge the ball (three
+-- nudges max per ball, then TILT). Three balls a game, best
+-- score kept in the store.
 -- Cover-based partial canvas drawing; physics on elapsed time.
 
 local CX, CY = 233, 233
@@ -33,6 +36,16 @@ local bx, by, vx, vy = 426, 300, 0, 0
 local pressed = false
 local settle_t = 0
 local last_tick_snd = 0
+
+-- interactive systems
+local charge = -1        -- -1 idle, 0..1 while the plunger is held
+local mult = 1           -- orbit multiplier, x1..x5
+local frenzy_t = 0       -- seconds of FRENZY left (double points)
+local nudges = 0         -- nudges used on this ball (3 = tilt)
+local nudge_cool = 0
+local msg, msg_t = "", 0 -- centre announcement line
+local comet_t = 0        -- comet target animation clock
+local elapsed = 0        -- play clock, drives the comet
 
 -- ---------- background: a pure function of position ----------
 -- horizontal bands (gradient plus a magenta glow band) with a
@@ -94,12 +107,12 @@ local CURVE = {
   {x1 = 393, y1 = 146, x2 = 360, y2 = 103},
   {x1 = 360, y1 = 103, x2 = 331, y2 = 80},
 }
-local GUIDE_L = {x1 = 104, y1 = 316, x2 = 172, y2 = 368}
-local GUIDE_R = {x1 = 362, y1 = 316, x2 = 294, y2 = 368}
-local SLING_L = {x1 = 146, y1 = 262, x2 = 186, y2 = 300,
-                 ix = 146, iy = 302, flash = 0}
-local SLING_R = {x1 = 320, y1 = 262, x2 = 280, y2 = 300,
-                 ix = 320, iy = 302, flash = 0}
+local GUIDE_L = {x1 = 92, y1 = 326, x2 = 156, y2 = 390}
+local GUIDE_R = {x1 = 374, y1 = 326, x2 = 310, y2 = 390}
+local SLING_L = {x1 = 132, y1 = 268, x2 = 172, y2 = 304,
+                 ix = 132, iy = 306, flash = 0}
+local SLING_R = {x1 = 334, y1 = 268, x2 = 294, y2 = 304,
+                 ix = 334, iy = 306, flash = 0}
 
 local bumpers = {
   {x = 168, y = 148, r = 25, col = PINK, cap = 0xFF7AB3, flash = 0},
@@ -115,6 +128,23 @@ local rollovers = {
 
 local target = {x = 94, y = 208, r = 13, cool = 0}
 
+-- drop targets across the middle: knock all three down inside
+-- their reset window to start FRENZY (20 s of double points)
+local drops = {
+  {x = 128, y = 240, r = 12, up = true, timer = 0, col = PINK},
+  {x = 233, y = 262, r = 12, up = true, timer = 0, col = CYAN},
+  {x = 338, y = 240, r = 12, up = true, timer = 0, col = YELL},
+}
+local DROP_RESET = 9
+
+-- the comet: a jackpot target that circles the bumper cluster
+-- in the middle of the table; worth more the faster the ball
+-- is moving when it connects
+local function comet_pos()
+  local ang = -1.5708 + (elapsed % 12) / 12 * 6.28318
+  return CX + math.cos(ang) * 76, CY + math.sin(ang) * 76
+end
+
 -- rubber posts on the orbit's left descent: a ball hugging
 -- the wall clips them and deflects into the bumper field
 local posts = {
@@ -123,11 +153,13 @@ local posts = {
 }
 
 -- flippers: pivot, length, rest and up angles in radians
--- (screen coords, y down, angle from the +x axis)
-local FLIP_LEN = 50
+-- (screen coords, y down, angle from the +x axis). The bats sit
+-- low and wide, hugging the rim, so the middle of the table
+-- stays open for the comet and the drop targets.
+local FLIP_LEN = 54
 local flippers = {
-  {px = 180, py = 376, rest = 0.576, up = -0.576, ang = 0.576},
-  {px = 286, py = 376, rest = 2.566, up = 3.717, ang = 2.566},
+  {px = 158, py = 392, rest = 0.500, up = -0.620, ang = 0.500},
+  {px = 308, py = 392, rest = 2.642, up = 3.762, ang = 2.642},
 }
 local FLIP_UP_W = 20.0     -- rad/s swinging up
 local FLIP_DN_W = 9.0      -- rad/s falling back
@@ -138,23 +170,41 @@ local function flip_tip(f)
 end
 
 -- ---------- game flow ----------
+local function announce(text, dur)
+  msg, msg_t = text, dur or 1.6
+end
+
 local function serve_ball()
   state = "serve"
   bx, by, vx, vy = 426, 300, 0, 0
+  charge = -1
+  mult = 1
+  nudges = 0
+  nudge_cool = 0
 end
 
 local function new_game()
   score = 0
   balls_left = 3
+  frenzy_t = 0
   for _, r in ipairs(rollovers) do r.lit = false end
+  for _, d in ipairs(drops) do d.up = true d.timer = 0 end
   serve_ball()
 end
 
+-- release the plunger: power follows the charge meter, and a
+-- release inside the lit skill band (72-88%) that then makes a
+-- full orbit pays the skill-shot bonus at the orbit gate
+local skill_armed = false
+local gate_hot = false
 local function launch()
   if state ~= "serve" then return end
+  local p = charge >= 0 and charge or 0.55
+  charge = -1
   state = "play"
-  vy = -(1180 + math.random(0, 90))
+  vy = -(520 + 880 * p)
   vx = 0
+  skill_armed = p >= 0.72 and p <= 0.88
   sound.effect("powerup", {volume = 45})
 end
 
@@ -174,7 +224,7 @@ local function drain()
 end
 
 local function add_score(n)
-  score = score + n
+  score = score + n * mult * (frenzy_t > 0 and 2 or 1)
 end
 
 -- ---------- physics ----------
@@ -245,7 +295,19 @@ local function physics(dt)
       f.w = 0
     end
   end
+  -- the plunger charges while held on the serve screen
+  if state == "serve" and charge >= 0 then
+    charge = charge + dt / 1.15
+    if charge > 1 then charge = 1 end
+  end
   if state ~= "play" then return end
+
+  -- interactive timers
+  elapsed = elapsed + dt
+  comet_t = comet_t + dt
+  if frenzy_t > 0 then frenzy_t = frenzy_t - dt end
+  if msg_t > 0 then msg_t = msg_t - dt end
+  if nudge_cool > 0 then nudge_cool = nudge_cool - dt end
 
   vy = vy + GRAV * dt
   local sp2 = vx * vx + vy * vy
@@ -275,7 +337,24 @@ local function physics(dt)
         sound.effect("tick", {volume = 10})
       end
     end
+    -- orbit gate at the top of the circle: a ball crossing it
+    -- on the wall has made a full orbit (latched until it
+    -- leaves the top zone, so it fires once per orbit)
+    if by < 44 and math.abs(bx - CX) < 30 and not gate_hot then
+      gate_hot = true
+      if skill_armed then
+        skill_armed = false
+        score = score + 1500
+        announce("SKILL SHOT +1500", 1.8)
+        sound.effect("win", {volume = 55})
+      elseif mult < 5 then
+        mult = mult + 1
+        announce("ORBIT MULTIPLIER X" .. mult, 1.4)
+        sound.effect("powerup", {volume = 40})
+      end
+    end
   end
+  if by > 90 then gate_hot = false end
 
   collide_segment(RAIL, 4, 0.45)
   for _, s in ipairs(CURVE) do collide_segment(s, 4, 0.45) end
@@ -397,6 +476,69 @@ local function physics(dt)
     end
   end
 
+  -- drop targets: a hit knocks one down (it pops back up after
+  -- the reset window); all three down together starts FRENZY
+  for _, d in ipairs(drops) do
+    if not d.up then
+      d.timer = d.timer - dt
+      if d.timer <= 0 then d.up = true end
+    end
+    if d.up then
+      local ddx, ddy = bx - d.x, by - d.y
+      local dd2 = ddx * ddx + ddy * ddy
+      local drr = BR + d.r
+      if dd2 < drr * drr and dd2 > 0 then
+        local dd = math.sqrt(dd2)
+        local nx, ny = ddx / dd, ddy / dd
+        bx = d.x + nx * drr
+        by = d.y + ny * drr
+        local vn = vx * nx + vy * ny
+        if vn < 0 then
+          vx = vx - 1.8 * vn * nx
+          vy = vy - 1.8 * vn * ny
+        end
+        d.up = false
+        d.timer = DROP_RESET
+        add_score(300)
+        sound.effect("coin", {volume = 45})
+        local all = true
+        for _, q in ipairs(drops) do
+          if q.up then all = false end
+        end
+        if all then
+          frenzy_t = 20
+          for _, q in ipairs(drops) do q.up = true q.timer = 0 end
+          announce("FRENZY! DOUBLE POINTS", 2.2)
+          sound.effect("win", {volume = 60})
+        end
+      end
+    end
+  end
+
+  -- the comet: hit the moving target for a speed-scaled jackpot
+  do
+    local ex, ey = comet_pos()
+    local edx, edy = bx - ex, by - ey
+    local ed2 = edx * edx + edy * edy
+    local err = BR + 14
+    if ed2 < err * err and ed2 > 0 then
+      local ed = math.sqrt(ed2)
+      local nx, ny = edx / ed, edy / ed
+      bx = ex + nx * err
+      by = ey + ny * err
+      local vn = vx * nx + vy * ny
+      if vn < 0 then
+        vx = vx - 1.9 * vn * nx
+        vy = vy - 1.9 * vn * ny
+      end
+      local spd = math.sqrt(vx * vx + vy * vy)
+      local pts = 400 + math.floor(spd / 4)
+      add_score(pts)
+      announce("COMET +" .. pts, 1.4)
+      sound.effect("powerup", {volume = 55})
+    end
+  end
+
   for _, f in ipairs(flippers) do collide_flipper(f) end
 
   -- a ball that finds its way back into the plunger lane and
@@ -415,6 +557,30 @@ local function physics(dt)
     end
   else
     settle_t = 0
+  end
+
+  -- shake to nudge: a sharp lateral jolt shoves the ball
+  -- sideways; three nudges on one ball and the table TILTs
+  -- (the ball dies). Flat on a table the sensor reads ~0.
+  if motion and nudge_cool <= 0 then
+    local ax, ay = motion.read()
+    if ax then
+      local jolt = math.sqrt(ax * ax + ay * ay)
+      if jolt > 0.85 then
+        if nudges >= 3 then
+          announce("TILT!", 2)
+          sound.effect("error", {volume = 55})
+          drain()
+          return
+        end
+        nudges = nudges + 1
+        nudge_cool = 1.1
+        local push = 340 * math.min(jolt, 1.6)
+        vx = vx + (ax >= 0 and push or -push)
+        announce(nudges == 3 and "NUDGE! LAST ONE" or "NUDGE!", 0.9)
+        sound.effect("hit", {volume = 40})
+      end
+    end
   end
 
   if by > 472 then drain() end
@@ -443,11 +609,15 @@ local raw = ui.canvas{
   on_touch = function(kind, x, y)
     if kind == "down" then
       pressed = true
-      if state == "serve" then launch()
-      elseif state == "over" then new_game() end
+      if state == "serve" then
+        charge = 0 -- hold to charge the plunger
+      elseif state == "over" then
+        new_game()
+      end
       sound.effect("click", {volume = 22})
     elseif kind == "up" then
       pressed = false
+      if state == "serve" and charge >= 0 then launch() end
     end
   end,
 }
@@ -564,12 +734,37 @@ local function draw_post(p)
 end
 
 local function draw_plunger()
-  -- spring stack at the foot of the lane
+  -- spring stack at the foot of the lane; it compresses while
+  -- the player holds to charge the launch
+  local squash = charge >= 0 and charge or 0
   for i = 0, 3 do
-    c:rect(418, 306 + i * 7, 20, 4, i % 2 == 0 and CHROME or CHROME_D,
-           FILL)
+    c:rect(418, 306 + i * 7 + math.floor(squash * 6), 20, 4,
+           i % 2 == 0 and CHROME or CHROME_D, FILL)
   end
-  c:rect(415, 336, 22, 7, RUBBER, FILL)
+  c:rect(415, 336 + math.floor(squash * 10), 22, 7, RUBBER, FILL)
+end
+
+local function draw_drop(d)
+  if d.up then
+    c:circle(d.x, d.y, d.r + 3, CHROME_D, FILL)
+    c:circle(d.x, d.y, d.r, d.col, FILL)
+    c:circle(d.x, d.y, 5, CREAM, FILL)
+  else
+    -- knocked down: just the dark socket shows
+    c:circle(d.x, d.y, d.r + 3, 0x1B0B30, FILL)
+    c:circle(d.x, d.y, 4, 0x0A0214, FILL)
+  end
+end
+
+local function draw_comet()
+  local ex, ey = comet_pos()
+  ex = math.floor(ex + 0.5)
+  ey = math.floor(ey + 0.5)
+  local pulse = 12 + math.floor(3 * math.sin(comet_t * 9))
+  c:circle(ex, ey, pulse + 5, 0x3D1159, FILL)      -- halo
+  c:circle(ex, ey, pulse, MAG, FILL)
+  c:circle(ex, ey, pulse - 5, 0xE9C6FF, FILL)
+  c:circle(ex - 3, ey - 3, 3, 0xFFFFFF, FILL)
 end
 
 local function draw_flipper(f)
@@ -602,11 +797,17 @@ local function draw_ball()
 end
 
 local hud_score = ""
+local hud_sub = ""
 local last_score_v, last_balls_v = -1, -1
+local last_mult_v, last_frenzy_v = -1, false
+local last_frenzy_sec = -1
 local drawn_state = ""
 
 local function draw_hud()
   c:text(hud_score, CX, 15, PALE, 16, "center")
+  if hud_sub ~= "" then
+    c:text(hud_sub, CX, 36, frenzy_t > 0 and PINK or CYAN, 14, "center")
+  end
   -- balls remaining as a row of steel balls along the rim
   for i = 1, 3 do
     local x = CX + (i - 2) * 27
@@ -622,7 +823,24 @@ end
 
 local function draw_state_text()
   if state == "serve" then
-    c:text("TAP TO LAUNCH", CX, 342, CYAN, 16, "center")
+    if charge >= 0 then
+      local pct = math.floor(charge * 100 + 0.5)
+      c:text("POWER " .. pct .. "%", CX, 332, CYAN, 16, "center")
+      c:rect(183, 354, 100, 10, 0x3A2A55, FILL)
+      c:rect(255, 354, 16, 10, 0x8A6D1F, FILL)   -- the skill band
+      if charge > 0 then
+        local inband = charge >= 0.72 and charge <= 0.88
+        c:rect(183, 354, math.floor(100 * charge), 10,
+               inband and YELL or PINK, FILL)
+      end
+    else
+      c:text("HOLD TO CHARGE", CX, 332, CYAN, 16, "center")
+      c:text("RELEASE IN THE YELLOW BAND", CX, 356, DIM, 14, "center")
+    end
+  elseif state == "play" then
+    if msg_t > 0 then
+      c:text(msg, CX, 332, YELL, 16, "center")
+    end
   elseif state == "over" then
     c:rect(88, 170, 290, 128, 0x180A2A, {fill = true, radius = 10})
     c:text("GAME OVER", CX, 190, PINK, 28, "center")
@@ -646,6 +864,7 @@ local function draw_statics()
   for _, b in ipairs(bumpers) do draw_bumper(b) end
   for _, r in ipairs(rollovers) do draw_rollover(r) end
   draw_target()
+  for _, d in ipairs(drops) do draw_drop(d) end
   for _, p in ipairs(posts) do draw_post(p) end
   draw_plunger()
 end
@@ -663,8 +882,9 @@ local function draw_full()
              272, 196, 286, 238, 233, 208, 180, 238, 194, 196,
              136, 190, 184, 162, 154, 120, 208, 140},
             0x471A63, FILL)
-  c:text("PINBALL", CX, 288, MAG, 20, "center")
-  c:text("EST 1994", CX, 312, DIM, 14, "center")
+  c:text("PINBALL", CX, 282, MAG, 20, "center")
+  c:text("EST 1994", CX, 306, DIM, 14, "center")
+  draw_comet()
   draw_statics()
   draw_hud()
   draw_state_text()
@@ -673,6 +893,10 @@ end
 
 -- per-frame bookkeeping for the movers and flashing parts
 local prev_bx, prev_by = -99, -99
+local prev_ex, prev_ey = -99, -99
+local prev_drop = {}
+local prev_msg_on = false
+local prev_charge_q = -2
 local prev_fa = {9, 9}
 local prev_flash = {}
 local function flip_bbox(f)
@@ -685,11 +909,24 @@ local function flip_bbox(f)
 end
 
 local function draw()
+  local frenzy_on = frenzy_t > 0
+  local frenzy_sec = frenzy_on and math.ceil(frenzy_t) or 0
   local score_changed = score ~= last_score_v
                     or balls_left ~= last_balls_v
+                    or mult ~= last_mult_v or frenzy_on ~= last_frenzy_v
+                    or frenzy_sec ~= last_frenzy_sec
   if score_changed then
     last_score_v, last_balls_v = score, balls_left
+    last_mult_v, last_frenzy_v = mult, frenzy_on
+    last_frenzy_sec = frenzy_sec
     hud_score = "SCORE " .. score
+    if frenzy_on then
+      hud_sub = "FRENZY X2  " .. frenzy_sec .. "S"
+    elseif mult > 1 then
+      hud_sub = "MULTIPLIER X" .. mult
+    else
+      hud_sub = ""
+    end
   end
   local dbx = math.floor(bx + 0.5)
   local dby = math.floor(by + 0.5)
@@ -712,17 +949,40 @@ local function draw()
   prev_flash.r1 = SLING_R.flash > 0
   if sling_flash then flash_changed = true end
 
+  local ex_now, ey_now = comet_pos()
+  local dex = math.floor(ex_now + 0.5)
+  local dey = math.floor(ey_now + 0.5)
+  local comet_moved = state == "play"
+                  and (dex ~= prev_ex or dey ~= prev_ey)
+  local drop_changed = false
+  for i, d in ipairs(drops) do
+    if prev_drop[i] ~= nil and prev_drop[i] ~= d.up then
+      drop_changed = true
+    end
+    prev_drop[i] = d.up
+  end
+  local msg_on = msg_t > 0
+  local charge_q = charge >= 0 and math.floor(charge * 50) or -1
+  local mid_dirty = msg_on ~= prev_msg_on
+                or charge_q ~= prev_charge_q
+  prev_msg_on = msg_on
+  prev_charge_q = charge_q
+
   if need_full then
     draw_full()
   else
     if not ball_moved and not flips_moved and not score_changed
-       and not flash_changed and state == drawn_state then
+       and not flash_changed and not comet_moved and not drop_changed
+       and not mid_dirty and state == drawn_state then
       return -- nothing changed: paint nothing
     end
     covers_n = 0
     if ball_moved and prev_bx > -90 then
       add_cover(prev_bx - BR - 7, prev_by - BR - 7,
                 2 * BR + 14, 2 * BR + 14)
+    end
+    if comet_moved and prev_ex > -90 then
+      add_cover(prev_ex - 24, prev_ey - 24, 48, 48)
     end
     if flips_moved then
       for i, f in ipairs(flippers) do
@@ -733,18 +993,27 @@ local function draw()
       end
     end
     if score_changed then
-      add_cover(120, 11, 226, 26)
+      add_cover(120, 11, 226, 52)
       add_cover(150, 432, 166, 26)
     end
-    if state ~= drawn_state then add_cover(80, 162, 306, 196) end
+    if state ~= drawn_state then add_cover(80, 162, 306, 210) end
+    if mid_dirty then add_cover(150, 324, 166, 48) end
+    if drop_changed then
+      for _, d in ipairs(drops) do
+        add_cover(d.x - 18, d.y - 18, 36, 36)
+      end
+    end
     if flash_changed then
       for _, b in ipairs(bumpers) do
         add_cover(b.x - b.r - 11, b.y - b.r - 11,
                   2 * b.r + 22, 2 * b.r + 22)
       end
-      add_cover(132, 248, 80, 80)
-      add_cover(268, 248, 80, 80)
+      add_cover(118, 254, 80, 80)
+      add_cover(268, 254, 80, 80)
     end
+    -- the comet rides under the bumpers: paint it right after
+    -- the covers, and the statics repairs below paint over it
+    if state == "play" then draw_comet() end
     -- repairs: redraw any static a cover touched
     if touched(RAIL.x1 - 8, RAIL.y1 - 2, 16, RAIL.y2 - RAIL.y1 + 4)
        then draw_chrome_rail(RAIL) end
@@ -754,10 +1023,10 @@ local function draw()
       c:circle(393, 146, 5, CHROME, FILL)
       c:circle(360, 103, 5, CHROME, FILL)
     end
-    if touched(96, 308, 84, 68) then draw_chrome_rail(GUIDE_L) end
-    if touched(286, 308, 84, 68) then draw_chrome_rail(GUIDE_R) end
-    if touched(132, 248, 80, 80) then draw_sling(SLING_L) end
-    if touched(268, 248, 80, 80) then draw_sling(SLING_R) end
+    if touched(84, 318, 84, 84) then draw_chrome_rail(GUIDE_L) end
+    if touched(298, 318, 84, 84) then draw_chrome_rail(GUIDE_R) end
+    if touched(118, 254, 80, 80) then draw_sling(SLING_L) end
+    if touched(268, 254, 80, 80) then draw_sling(SLING_R) end
     for _, b in ipairs(bumpers) do
       if touched(b.x - b.r - 11, b.y - b.r - 11,
                  2 * b.r + 22, 2 * b.r + 22) then
@@ -773,7 +1042,10 @@ local function draw()
     for _, p in ipairs(posts) do
       if touched(p.x - 14, p.y - 14, 28, 28) then draw_post(p) end
     end
-    if touched(410, 300, 34, 48) then draw_plunger() end
+    for _, d in ipairs(drops) do
+      if touched(d.x - 18, d.y - 18, 36, 36) then draw_drop(d) end
+    end
+    if touched(410, 300, 34, 56) then draw_plunger() end
     if touched(130, 90, 206, 152) then
       -- starburst patch: repaint the art, then the parts over it
       c:polygon({233, 94, 258, 140, 312, 120, 282, 162, 330, 190,
@@ -783,24 +1055,25 @@ local function draw()
       for _, b in ipairs(bumpers) do draw_bumper(b) end
       draw_target()
     end
-    if touched(140, 282, 186, 52) then
-      c:text("PINBALL", CX, 288, MAG, 20, "center")
-      c:text("EST 1994", CX, 312, DIM, 14, "center")
+    if touched(140, 276, 186, 48) then
+      c:text("PINBALL", CX, 282, MAG, 20, "center")
+      c:text("EST 1994", CX, 306, DIM, 14, "center")
     end
-    if score_changed or touched(120, 11, 226, 26)
+    if score_changed or touched(120, 11, 226, 52)
        or touched(150, 432, 166, 26) then
       draw_hud()
     end
-    if state ~= drawn_state then
+    if state ~= drawn_state or mid_dirty then
       draw_state_text()
-    elseif touched(80, 162, 306, 196)
-       and (state == "serve" or state == "over") then
+    elseif touched(80, 162, 306, 210)
+       and (state ~= "play" or msg_t > 0) then
       draw_state_text()
     end
   end
   for _, f in ipairs(flippers) do draw_flipper(f) end
   if state ~= "over" then draw_ball() end
   prev_bx, prev_by = dbx, dby
+  prev_ex, prev_ey = dex, dey
   for i, f in ipairs(flippers) do prev_fa[i] = f.ang end
 end
 

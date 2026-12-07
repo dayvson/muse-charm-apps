@@ -71,7 +71,7 @@ the source and a README:
 | [**Flappy Vela**](apps/flappy/) | The one-button arcade classic with Vela the puppy in the bird's place, propeller hat spinning as she climbs: tap to flap, thread the pipes, one point per pipe, with a stored best score. |
 | [**Vela Jump**](apps/doodle/) | A doodle-jump climber: Vela bounces up an endless stack of platforms, drag to steer with a smooth weighted glide and no wrap-around, green platforms steady, blue ones sliding, brown ones breaking, springs for a real launch, and the height in metres as the score. |
 | [**Shake Ball**](apps/shakeball/) | A magic 8-ball: ask a question, shake the gadget (the motion sensor is listening) or tap the ball, and the answer window fills with the blue triangle and one of the twenty classic verdicts. |
-| [**Pinball**](apps/pinball/) | A retro 90s pinball table on a fully circular playfield: tap to launch around the orbit rail, tap and hold to fire both flippers together, three pop bumpers, P-I-N rollovers with a 5,000 bonus, slingshots, a wall target and three balls a game, with a stored best score. |
+| [**Pinball**](apps/pinball/) | A retro 90s pinball table on a fully circular playfield with the flippers low and wide on the rim: hold to charge the plunger and release in the skill band, tap and hold to fire both flippers together, chase the moving comet, drop three targets to start Frenzy, raise the orbit multiplier, and shake the gadget to nudge (three per ball, then it tilts). Three balls a game, with a stored best score. |
 
 | Timer | Paddle Ball | Moon Phase | Horoscope |
 |---|---|---|---|

@@ -169,6 +169,11 @@ local function flip_tip(f)
          f.py + math.sin(f.ang) * FLIP_LEN
 end
 
+local function flip_tip_at(f, ang)
+  return f.px + math.cos(ang) * FLIP_LEN,
+         f.py + math.sin(ang) * FLIP_LEN
+end
+
 -- ---------- game flow ----------
 local function announce(text, dur)
   msg, msg_t = text, dur or 1.6
@@ -896,15 +901,31 @@ local prev_bx, prev_by = -99, -99
 local prev_ex, prev_ey = -99, -99
 local prev_drop = {}
 local prev_msg_on = false
+local prev_msg = ""
 local prev_charge_q = -2
 local prev_fa = {9, 9}
 local prev_flash = {}
-local function flip_bbox(f)
-  local tx, ty = flip_tip(f)
+local function flip_bbox_at(f, ang)
+  local tx, ty = flip_tip_at(f, ang)
   local x0 = math.min(f.px, tx) - 15
   local y0 = math.min(f.py, ty) - 15
   local x1 = math.max(f.px, tx) + 15
   local y1 = math.max(f.py, ty) + 15
+  return x0, y0, x1 - x0, y1 - y0
+end
+
+-- the bat's old position is only erased if the cover spans
+-- both where it was and where it is now: at full swing speed
+-- the tip moves about 17 px in a frame, further than the
+-- 15 px margin, so a cover drawn from the new angle alone
+-- leaves a crescent of the old bat behind
+local function flip_bbox_union(f, prev_ang)
+  local ax, ay, aw, ah = flip_bbox_at(f, prev_ang)
+  local bx, by, bw, bh = flip_bbox_at(f, f.ang)
+  local x0 = math.min(ax, bx)
+  local y0 = math.min(ay, by)
+  local x1 = math.max(ax + aw, bx + bw)
+  local y1 = math.max(ay + ah, by + bh)
   return x0, y0, x1 - x0, y1 - y0
 end
 
@@ -963,9 +984,13 @@ local function draw()
   end
   local msg_on = msg_t > 0
   local charge_q = charge >= 0 and math.floor(charge * 50) or -1
+  -- a new announcement replacing one still on screen is a
+  -- change too: without it the new text lands on top of the old
   local mid_dirty = msg_on ~= prev_msg_on
+                or msg ~= prev_msg
                 or charge_q ~= prev_charge_q
   prev_msg_on = msg_on
+  prev_msg = msg
   prev_charge_q = charge_q
 
   if need_full then
@@ -987,7 +1012,7 @@ local function draw()
     if flips_moved then
       for i, f in ipairs(flippers) do
         if math.abs(f.ang - prev_fa[i]) > 0.001 then
-          local x, y, w, h = flip_bbox(f)
+          local x, y, w, h = flip_bbox_union(f, prev_fa[i])
           add_cover(x, y, w, h)
         end
       end
@@ -997,7 +1022,9 @@ local function draw()
       add_cover(150, 432, 166, 26)
     end
     if state ~= drawn_state then add_cover(80, 162, 306, 210) end
-    if mid_dirty then add_cover(150, 324, 166, 48) end
+    -- 178 wide so RELEASE IN THE YELLOW BAND fits: at 166 a
+    -- sliver of the R and the D survived the switch to the meter
+    if mid_dirty then add_cover(144, 324, 178, 48) end
     if drop_changed then
       for _, d in ipairs(drops) do
         add_cover(d.x - 18, d.y - 18, 36, 36)

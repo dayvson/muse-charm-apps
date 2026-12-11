@@ -324,10 +324,16 @@ end
 
 -- ---------- per-frame paint (partial, cover-based) ----------
 local function draw_frame()
+  -- pass 1: cover every moved or dead platform's old spot.
+  -- All covers run before any draw, so a cover can never
+  -- erase a platform drawn earlier in this same frame.
+  local covers = {}
   for i = #plats, 1, -1 do
     local p = plats[i]
     if p.dx and (p.dead or p.dx ~= p.x or p.dy ~= p.y) then
       cover_plat(c, p, p.dx, p.dy)
+      covers[#covers + 1] = {p.dx - 2, p.dy - 10,
+                             p.dx + PLW + 2, p.dy + PLH + 3}
       if p.dy - 10 < 56 and p.dx + PLW + 2 > 140
          and p.dx - 2 < 260 then
         score_dirty = true
@@ -336,7 +342,27 @@ local function draw_frame()
     end
     if p.dead then
       table.remove(plats, i)
-    elseif p.dx == nil then
+    end
+  end
+  -- repair: a cover can also wipe a platform that did not
+  -- move this frame (a falling platform's old spot overlapping
+  -- a neighbour, say); repaint any live platform a cover
+  -- touched. Moved platforms (dx nil) are skipped here:
+  -- pass 2 draws them at their new spots.
+  for _, p in ipairs(plats) do
+    if p.dx then
+      for _, r in ipairs(covers) do
+        if p.x < r[3] and p.x + PLW > r[1]
+           and p.y - 8 < r[4] and p.y + PLH > r[2] then
+          draw_plat(c, p)
+          break
+        end
+      end
+    end
+  end
+  -- pass 2: draw the moved platforms at their new spots
+  for _, p in ipairs(plats) do
+    if p.dx == nil then
       draw_plat(c, p)
       if p.y - 10 < 56 and p.x + PLW + 2 > 140
          and p.x - 2 < 260 then
@@ -346,21 +372,21 @@ local function draw_frame()
     end
   end
   if obx then
-    c:rect(obx - 26, oby - 28, 52, 52, BG, { fill = true })
-    repair_under(obx - 26, oby - 28, obx + 26, oby + 24)
-    if oby - 28 < 56 then score_dirty = true end
+    c:rect(obx - 28, oby - 30, 56, 56, BG, { fill = true })
+    repair_under(obx - 28, oby - 30, obx + 28, oby + 26)
+    if oby - 30 < 56 then score_dirty = true end
   end
   draw_vela(c, px, py)
   obx, oby = px, py
-  if py - 28 < 56 then score_dirty = true end
+  if py - 30 < 56 then score_dirty = true end
   if score_dirty or drawn_m ~= metres() then draw_score() end
 end
 
 local function draw_ready_frame()
   local nb = 282 + math.sin(t_now * 2.2) * 5
   if obx then
-    c:rect(obx - 26, oby - 28, 52, 52, BG, { fill = true })
-    repair_under(obx - 26, oby - 28, obx + 26, oby + 24)
+    c:rect(obx - 28, oby - 30, 56, 56, BG, { fill = true })
+    repair_under(obx - 28, oby - 30, obx + 28, oby + 26)
   end
   draw_vela(c, 200, nb)
   obx, oby = 200, nb

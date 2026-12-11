@@ -540,7 +540,12 @@ end
 -- repair zones: {x1, y1, x2, y2, redraw fn}
 local zones = {
   {304, 54, 432, 182, function() draw_celestial() end},
-  {110, 46, 356, 102, function()
+  -- the city name at size 36 spans ~x93-373 for the long
+  -- names ("Rio de Janeiro", "San Francisco"), wider than
+  -- the old zone: a mover touching only the tail never
+  -- triggered the repair, so a sliver of the last letter
+  -- stayed erased until the next full draw
+  {80, 46, 386, 102, function()
      c:text(CITIES[idx].name, 233, 58, WHITE, 36, "center")
    end},
   {80, 97, 400, 239, function() if wx then draw_temp() end end},
@@ -661,17 +666,23 @@ local function draw_movers_frame()
     end
   end
 
+  -- all covers first, then all drops: like the clouds
+  -- above, a later drop's cover could erase a neighbour
+  -- already drawn at its new spot
   if g == "rain" or g == "thunder" then
     for _, r in ipairs(rain) do
       if r.px then
         paint_bg(r.px - 6, r.py - 2, 11, r.l + 4)
         touch(r.px - 6, r.py - 2, r.px + 5, r.py + r.l + 2)
       end
+    end
+    for _, r in ipairs(rain) do
       draw_rain_drop(r)
       touch(r.x - 5, r.y, r.x + 2, r.y + r.l)
     end
   end
 
+  -- covers first, then flakes, as with the rain above
   if g == "snow" then
     for _, s in ipairs(snow) do
       if s.px then
@@ -680,6 +691,8 @@ local function draw_movers_frame()
         touch(s.px - s.r - 2, s.py - s.r - 2,
               s.px + s.r + 2, s.py + s.r + 2)
       end
+    end
+    for _, s in ipairs(snow) do
       draw_snow_flake(s)
       touch(s.px - s.r, s.py - s.r, s.px + s.r, s.py + s.r)
     end
@@ -841,7 +854,10 @@ ui.every(50, function()
   elseif flash <= 0 and prev_flash_on then
     prev_flash_on = false
     draw_full()
-  else
+  elseif flash <= 0 then
+    -- frames 2-3 of a flash paint nothing: the scene stays
+    -- frozen under the white sheet, and a movers frame
+    -- here would punch sky-coloured cover holes through it
     draw_movers_frame()
   end
 end)

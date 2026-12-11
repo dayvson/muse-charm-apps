@@ -47,7 +47,7 @@ end
 local anim_t0 = nil
 local anim_to = 0
 local prev_age = nil -- the phase the screen shows mid-sweep
-local shown_name, shown_pct = nil, nil -- text lines on screen
+local shown_name, shown_pct, shown_nxt = nil, nil, nil -- text lines on screen
 
 local c -- the canvas, created below
 
@@ -65,24 +65,28 @@ local function lit_span(age, rx)
   return CX - rx, CX - rx * cos_t
 end
 
+-- "Full moon in N days" / "New moon in N days" for a phase age
+local function nxt_line(age)
+  local nxt, what
+  if age < SYNODIC / 2 then
+    nxt = math.floor(SYNODIC / 2 - age + 0.5); what = "Full moon"
+  else
+    nxt = math.floor(SYNODIC - age + 0.5); what = "New moon"
+  end
+  return what .. " in " .. nxt .. (nxt == 1 and " day" or " days")
+end
+
 local function draw_texts(age)
   local theta = 2 * math.pi * age / SYNODIC
   local illum = math.floor((1 - math.cos(theta)) / 2 * 100 + 0.5)
   local name = NAMES[math.floor(age / SYNODIC * 8 + 0.5) % 8 + 1]
-  local waxing = age < SYNODIC / 2
   local d = time.date()
   c:text(name, 176, 248, PALE, 28, "center")
   shown_name = name
   shown_pct = illum .. "% lit, day " .. string.format("%.1f", age)
   c:text(shown_pct, 176, 282, LAV, 16, "center")
-  local nxt, what
-  if waxing then
-    nxt = math.floor(SYNODIC / 2 - age + 0.5); what = "Full moon"
-  else
-    nxt = math.floor(SYNODIC - age + 0.5); what = "New moon"
-  end
-  c:text(what .. " in " .. nxt .. (nxt == 1 and " day" or " days"),
-         176, 303, LAV, 14, "center")
+  shown_nxt = nxt_line(age)
+  c:text(shown_nxt, 176, 303, LAV, 14, "center")
   c:text(WDAYS[d.wday] .. ", " .. MONTHS[d.month] .. " " .. d.day .. " " ..
          d.year, 176, 322, 0x55566E, 14, "center")
   if not time.synced() then
@@ -126,10 +130,11 @@ end
 
 -- one sweep frame: per disc row, paint dark over the parts of
 -- the old lit span the new phase no longer covers, and light
--- over the parts it newly covers; then refresh the two text
--- lines that change during a sweep (the phase name and the
--- percent line), each only when its wording changed and each
--- under its own small cover, never the whole text block
+-- over the parts it newly covers; then refresh the three text
+-- lines that change during a sweep (the phase name, the
+-- percent line, and the "Full/New moon in N days" line), each
+-- only when its wording changed and each under its own small
+-- cover, never the whole text block
 local function diff_frame(old_age, new_age)
   for _, row in ipairs(ROWS) do
     local y, rx = CY + row[1], row[2]
@@ -167,6 +172,15 @@ local function diff_frame(old_age, new_age)
     shown_pct = pct
     c:rect(56, 278, 240, 22, BG)
     c:text(pct, 176, 282, LAV, 16, "center")
+  end
+  -- the "Full/New moon in N days" line moves too: nxt swings
+  -- by up to ~14 days over the sweep, so refresh it the same
+  -- way, under its own small cover, whenever it changes
+  local nxt = nxt_line(new_age)
+  if nxt ~= shown_nxt then
+    shown_nxt = nxt
+    c:rect(56, 299, 240, 22, BG)
+    c:text(nxt, 176, 303, LAV, 14, "center")
   end
 end
 

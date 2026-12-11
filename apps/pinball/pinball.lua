@@ -638,35 +638,30 @@ local covers = {}
 local covers_n = 0
 
 local function paint_bg(x, y, w, h)
-  -- repaint the background inside one rect, row by row
+  -- repaint the background inside one rect, one row at a time:
+  -- each row is sampled at its own y, so a given row always
+  -- paints identically no matter which rect covered it
   local y0 = math.max(y, CY - R_PF)
   local y1 = math.min(y + h - 1, CY + R_PF)
-  local yy = y0
-  while yy <= y1 do
-    -- sample the band's middle row for chord and colour, so
-    -- the stepped edge overhangs the circle by a pixel or two
-    -- instead of a full band height
-    local band_end = yy + 2
-    if band_end > y1 then band_end = y1 end
-    local my = yy + 1
-    if my > band_end then my = band_end end
-    local dy = my - CY
+  for yy = y0, y1 do
+    -- clamp the sample inside the playfield circle: the last
+    -- row (yy = CY + R_PF) has dy = R_PF and a zero chord, and
+    -- anything past it would take sqrt of a negative
+    local dy = yy - CY
+    if dy > R_PF then dy = R_PF elseif dy < -R_PF then dy = -R_PF end
     local half = math.sqrt(R_PF * R_PF - dy * dy)
     local x0 = math.max(x, math.floor(CX - half))
     local x1 = math.min(x + w - 1, math.floor(CX + half))
     if x1 >= x0 then
-      c:rect(x0, yy, x1 - x0 + 1, band_end - yy + 1,
-             band_color(my), FILL)
+      c:rect(x0, yy, x1 - x0 + 1, 1, band_color(yy), FILL)
       -- wood lane strip on the right of the rail
       if x1 >= LANE_X then
         local wx0 = math.max(x0, LANE_X + 1)
         if wx0 <= x1 then
-          c:rect(wx0, yy, x1 - wx0 + 1, band_end - yy + 1,
-                 wood_color(my), FILL)
+          c:rect(wx0, yy, x1 - wx0 + 1, 1, wood_color(yy), FILL)
         end
       end
     end
-    yy = band_end + 1
   end
   for _, st in ipairs(stars) do
     if st.x >= x and st.x < x + w and st.y >= y and st.y < y + h then
@@ -881,7 +876,9 @@ local function draw_full()
   c:circle(CX, CY, R_OUT - 5, CHROME, FILL)
   c:circle(CX, CY, R_OUT - 11, CHROME_L, FILL)
   c:circle(CX, CY, R_OUT - 15, 0x22242A, FILL)
-  paint_bg(CX - R_PF, CY - R_PF, 2 * R_PF, 2 * R_PF)
+  -- +1: the rect must reach row/column CY + R_PF (447), the
+  -- circle's last row, or the full draw leaves it unpainted
+  paint_bg(CX - R_PF, CY - R_PF, 2 * R_PF + 1, 2 * R_PF + 1)
   -- playfield art: starburst behind the bumpers, table title
   c:polygon({233, 94, 258, 140, 312, 120, 282, 162, 330, 190,
              272, 196, 286, 238, 233, 208, 180, 238, 194, 196,
@@ -983,12 +980,15 @@ local function draw()
     prev_drop[i] = d.up
   end
   local msg_on = msg_t > 0
-  local charge_q = charge >= 0 and math.floor(charge * 50) or -1
+  -- the refresh key must quantise exactly like the displayed
+  -- percent, or the shown value lags a frame behind the charge
+  local charge_q = charge >= 0 and math.floor(charge * 100 + 0.5) or -1
+  local charge_changed = charge_q ~= prev_charge_q
   -- a new announcement replacing one still on screen is a
   -- change too: without it the new text lands on top of the old
   local mid_dirty = msg_on ~= prev_msg_on
                 or msg ~= prev_msg
-                or charge_q ~= prev_charge_q
+                or charge_changed
   prev_msg_on = msg_on
   prev_msg = msg
   prev_charge_q = charge_q
@@ -1025,6 +1025,11 @@ local function draw()
     -- 178 wide so RELEASE IN THE YELLOW BAND fits: at 166 a
     -- sliver of the R and the D survived the switch to the meter
     if mid_dirty then add_cover(144, 324, 178, 48) end
+    -- the plunger spring compresses while charging, so its rect
+    -- needs a cover too or the squash never animates: the ball
+    -- sits still, so no other cover touches it (the repair pass
+    -- below redraws the plunger when this cover lands on it)
+    if charge_changed then add_cover(410, 300, 34, 56) end
     if drop_changed then
       for _, d in ipairs(drops) do
         add_cover(d.x - 18, d.y - 18, 36, 36)

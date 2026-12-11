@@ -280,16 +280,33 @@ local function draw_frame()
     end
   end
   -- Vela: cover her old spot (repairing the ground if
-  -- the spot reached into it), then draw her new
+  -- the spot reached into it), then draw her new.
+  -- The cover is 76 wide: at full fall tilt her
+  -- propeller tip reaches 36.2 px out, so a 72
+  -- cover was a hair short and left a red sliver.
   if pbx then
-    c:rect(pbx - 36, pby - 32, 72, 58, SKY, { fill = true })
+    c:rect(pbx - 38, pby - 32, 76, 58, SKY, { fill = true })
     if pby + 26 > GROUND_Y then
-      c:rect(pbx - 36, GROUND_Y, 72, 400 - GROUND_Y, SAND,
+      c:rect(pbx - 38, GROUND_Y, 76, 400 - GROUND_Y, SAND,
              { fill = true })
-      c:rect(pbx - 36, GROUND_Y, 72, 11, GRASS,
+      c:rect(pbx - 38, GROUND_Y, 76, 11, GRASS,
              { fill = true })
     end
-    if pbx + 36 > 138 and pbx - 36 < 262 and pby - 32 < 72 then
+    -- The cover erased any pipe behind her, so
+    -- redraw each pipe the cover touched, as a
+    -- full paint would have drawn it.
+    for _, p in ipairs(pipes) do
+      if p.x - 4 < pbx + 38 and p.x + PW + 4 > pbx - 38
+         and (p.gt > pby - 32 or p.gb < pby + 26) then
+        draw_pipe(c, p)
+      end
+    end
+    if pbx + 38 > 138 and pbx - 38 < 262 and pby - 32 < 72 then
+      score_dirty = true
+    end
+    -- Her new spot too: she climbs up to 22 px a
+    -- frame, so it can reach the score first.
+    if BX + 38 > 138 and BX - 38 < 262 and by - 32 < 72 then
       score_dirty = true
     end
   end
@@ -301,7 +318,7 @@ end
 local function draw_ready_frame()
   local nb = 180 + math.sin(t_now * 2.2) * 8
   if pbx then
-    c:rect(pbx - 36, pby - 32, 72, 58, SKY, { fill = true })
+    c:rect(pbx - 38, pby - 32, 76, 58, SKY, { fill = true })
   end
   draw_vela(c, 200, nb, math.sin(t_now * 2.2 + 0.6) * 0.12,
             math.sin(t_now * 6) > 0)

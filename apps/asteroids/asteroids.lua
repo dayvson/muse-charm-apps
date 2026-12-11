@@ -243,7 +243,7 @@ local function ship_hit()
   burst(ship.x, ship.y, WHITE, 8, 90)
   sound.effect("explosion", { volume = 60 })
   if ship.px then
-    c:rect(ship.px - 17, ship.py - 17, 34, 34, BG,
+    c:rect(ship.px - 22, ship.py - 22, 44, 44, BG,
            { fill = true })
   end
   ship = nil
@@ -404,17 +404,19 @@ local function draw()
     for _, rk in ipairs(rocks) do rk.px = nil end
   end
   -- erase the last outlines of rocks destroyed this frame
+  -- cover half-side 1.2r+2: vertex radius reaches 1.16r
+  -- plus 1 px of line width, so r+4 left a stub
   for _, g in ipairs(ghosts) do
-    c:rect(g.x - g.r - 4, g.y - g.r - 4, g.r * 2 + 8,
-           g.r * 2 + 8, BG, { fill = true })
+    c:rect(g.x - 1.2 * g.r - 2, g.y - 1.2 * g.r - 2,
+           2.4 * g.r + 4, 2.4 * g.r + 4, BG, { fill = true })
     if g.y - g.r - 4 < 56 then hud_dirty = true end
   end
   ghosts = {}
   -- rocks
   for _, rk in ipairs(rocks) do
     if rk.px then
-      c:rect(rk.px - rk.r - 4, rk.py - rk.r - 4,
-             rk.r * 2 + 8, rk.r * 2 + 8, BG, { fill = true })
+      c:rect(rk.px - 1.2 * rk.r - 2, rk.py - 1.2 * rk.r - 2,
+             2.4 * rk.r + 4, 2.4 * rk.r + 4, BG, { fill = true })
       if rk.py - rk.r - 4 < 56 then hud_dirty = true end
     end
     draw_rock(c, rk)
@@ -426,7 +428,10 @@ local function draw()
     local b = bullets[i]
     if b.px then
       c:rect(b.px - 3, b.py - 3, 7, 7, BG, { fill = true })
-      if b.py < 58 then hud_dirty = true end
+      -- test the new spot too: a bullet moves up to
+      -- 21.5 px/frame, so it can reach the HUD from below
+      -- in one frame and paint over it
+      if b.py < 58 or b.y < 58 then hud_dirty = true end
     end
     if b.dead then
       table.remove(bullets, i)
@@ -435,11 +440,14 @@ local function draw()
       b.px, b.py = b.x, b.y
     end
   end
-  -- shards
+  -- shards: the line runs up to 4.7 px behind the head
+  -- plus 1 px of line width, so a 7x7 cover left a dot;
+  -- 14x14 contains the whole stroke
   for i = #parts, 1, -1 do
     local p = parts[i]
     if p.px then
-      c:rect(p.px - 3, p.py - 3, 7, 7, BG, { fill = true })
+      c:rect(p.px - 7, p.py - 7, 14, 14, BG, { fill = true })
+      if p.py - 7 < 56 then hud_dirty = true end
     end
     if p.dead then
       table.remove(parts, i)
@@ -447,13 +455,17 @@ local function draw()
       c:line(p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03,
              p.col, 2)
       p.px, p.py = p.x, p.y
+      if p.y - 7 < 56 then hud_dirty = true end
     end
   end
   -- ship (blinks while invulnerable)
+  -- cover 44x44: the flame tip reaches 20 px behind the
+  -- nose plus 1 px of line width, so 34x34 left a stub
   if ship then
     if ship.px then
-      c:rect(ship.px - 17, ship.py - 17, 34, 34, BG,
+      c:rect(ship.px - 22, ship.py - 22, 44, 44, BG,
              { fill = true })
+      if ship.py - 22 < 56 then hud_dirty = true end
     end
     local blink_off = ship.invuln > 0
       and math.floor(ship.invuln / 0.18) % 2 == 1
@@ -463,6 +475,7 @@ local function draw()
       draw_ship(c, ship.x, ship.y, ship.ang, flame)
     end
     ship.px, ship.py = ship.x, ship.y
+    if ship.y - 22 < 56 then hud_dirty = true end
   end
   -- HUD strips that changed, or that a rock crossed
   if hud_dirty or drawn_score ~= score then
@@ -476,7 +489,9 @@ local function draw()
     drawn_wave = wave
   end
   if hud_dirty or drawn_lives ~= lives then
-    c:rect(236, 22, 114, 26, BG, { fill = true })
+    -- strip starts at y18: a lives icon's nose tip
+    -- reaches y19, above the old y22 top
+    c:rect(236, 18, 114, 30, BG, { fill = true })
     for i = 0, lives - 1 do
       draw_ship(c, 336 - i * 26, 33, -math.pi / 2)
     end

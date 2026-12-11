@@ -331,6 +331,19 @@ local function update(dt)
   end
 end
 
+-- a bullet cover is wider than the bullet, so it can nick
+-- an invader edge by a few px; repaint any alive invader
+-- the cover touched before the frame is done
+local function repair_invaders(x, y, w, h)
+  for _, v in ipairs(inv) do
+    if v.alive and v.dx
+       and v.dx < x + w and v.dx + IW > x
+       and v.dy < y + h and v.dy + IH > y then
+      draw_invader(c, v.dx, v.dy, ROW_STYLE[v.row].color, v.dleg)
+    end
+  end
+end
+
 -- ---------- per-frame paint (partial, cover-based) ----------
 local function draw()
   local hud_dirty = false
@@ -381,15 +394,17 @@ local function draw()
   -- bullets
   for i = #bullets, 1, -1 do
     local b = bullets[i]
-    if b.py and b.py < 56 then hud_dirty = true end
+    if b.py and (b.py < 56 or b.y < 56) then hud_dirty = true end
     if b.dead then
       if b.px then
         c:rect(b.px - 3, b.py - 2, 7, 14, BG, { fill = true })
+        repair_invaders(b.px - 3, b.py - 2, 7, 14)
       end
       table.remove(bullets, i)
     elseif b.px ~= b.x or b.py ~= b.y then
       if b.px then
         c:rect(b.px - 3, b.py - 2, 7, 14, BG, { fill = true })
+        repair_invaders(b.px - 3, b.py - 2, 7, 14)
       end
       c:rect(b.x - 1, b.y, 3, 10, WHITE, { fill = true })
       b.px, b.py = b.x, b.y

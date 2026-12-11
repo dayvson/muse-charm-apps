@@ -126,7 +126,7 @@ local screen = 1
 local path = nil   -- {pts, cum, total, cid} for the lap animation
 local anim_dist = 0
 local prev_car = nil -- last drawn {x, y, r, col} car and trail spots
-local last_cd, last_lit, last_st = nil, -1, nil
+local last_cd, last_lit, last_col, last_st = nil, -1, nil, nil
 local last_tick = 0
 local lights = 0   -- start-lights sequence tick, 0 = not running
 
@@ -534,7 +534,12 @@ end
 
 local function draw_outline(cid)
   if not OUTLINES[cid] then
-    -- no tracing for this circuit yet: a location pin instead
+    -- no tracing for this circuit yet: a location pin instead.
+    -- Drop any path from a traced race shown earlier in this
+    -- session, or the car keeps lapping that invisible track
+    -- and its cover step repairs phantom road over the pin
+    path = nil
+    prev_car = nil
     c:circle(176, 164, 30, GOLD, {fill = false, width = 4})
     c:circle(176, 164, 10, GOLD, {fill = true})
     c:triangle(158, 182, 194, 182, 176, 218, GOLD)
@@ -1064,9 +1069,10 @@ ui.every(33, function()
     -- so the 4.5 second lap holds whatever the frame rate is
     local disp = (after_mode and after) or race
     local cd = disp and countdown(disp.epoch) or "nodata"
-    local lit = seg_state(disp and disp.epoch)
-    if cd ~= last_cd or lit ~= last_lit or state ~= last_st then
-      last_cd, last_lit, last_st = cd, lit, state
+    local lit, col = seg_state(disp and disp.epoch)
+    if cd ~= last_cd or lit ~= last_lit or col ~= last_col
+       or state ~= last_st then
+      last_cd, last_lit, last_col, last_st = cd, lit, col, state
       draw()
     elseif path then
       anim_dist = anim_dist + path.total * dt / 4.5
